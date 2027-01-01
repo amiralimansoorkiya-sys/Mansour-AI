@@ -242,7 +242,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun openGallery() {
-        launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" })
+        val picker = Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" }
+        try { startActivityForResult(picker, 20) } catch (_: Exception) { say("گالری در دسترس نیست.") }
     }
 
     @Deprecated("Legacy activity result")
