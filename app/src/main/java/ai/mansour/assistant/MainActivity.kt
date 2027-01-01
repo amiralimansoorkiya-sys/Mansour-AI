@@ -28,7 +28,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var runButton: Button
     private val worker = "https://mansour-ai.toolino-ai.workers.dev/v1/interpret"
     private val micRequest = 100
-    private var wakeMode = false
+    private var wakeMode = true
+    private var awaitingWakeCommand = false
     private var startBackgroundAfterPermission = false
     private var selectedBitmap: Bitmap? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -132,6 +133,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val scroll = ScrollView(this).apply { addView(root) }
         setContentView(scroll)
         handleWakeIntent(intent)
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            handler.postDelayed({ if (wakeMode) listen() }, 700)
+        } else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), micRequest)
     }
 
     override fun onInit(code: Int) {
@@ -187,18 +191,22 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onResults(r: Bundle?) {
                 val spoken = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 if (wakeMode) {
-                    val index = spoken.lowercase(Locale.ROOT).indexOf("هی منصور")
-                    if (index >= 0) {
-                        val command = spoken.substring(index + "هی منصور".length).trim()
-                        if (command.isNotEmpty()) {
-                            wakeMode = false
-                            input.setText(command)
-                            handle(command)
-                        } else {
-                            say("بله، گوش می‌کنم.")
-                            handler.postDelayed({ if (wakeMode) listen() }, 700)
-                        }
-                    } else handler.postDelayed({ if (wakeMode) listen() }, 500)
+                    val normalized = spoken.replace('ي', 'ی').replace('ك', 'ک').replace("‌", " ").trim()
+                    val match = Regex("(?:هی|های|ای)\\s*منصور", RegexOption.IGNORE_CASE).find(normalized)
+                    val command = when {
+                        match != null -> normalized.substring(match.range.last + 1).trim()
+                        awaitingWakeCommand -> normalized
+                        else -> ""
+                    }
+                    if (match != null && command.isEmpty()) {
+                        awaitingWakeCommand = true
+                        say("بله، گوش می‌کنم. فرمانت را بگو.")
+                    } else if (command.isNotEmpty()) {
+                        awaitingWakeCommand = false
+                        input.setText(command)
+                        handle(command)
+                    }
+                    handler.postDelayed({ if (wakeMode) listen() }, 1800)
                 } else {
                     input.setText(spoken)
                     handle(spoken)
@@ -265,7 +273,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         thread {
             var connection: HttpURLConnection? = null
             try {
-                val body = org.json.JSONObject().put("command", command).toString()
+                val body = org.json.JSONObject().put("command", "لطفاً فقط به فارسی روان و طبیعی پاسخ بده. درخواست کاربر: " + command).toString()
                 connection = URL(worker).openConnection() as HttpURLConnection
                 connection.requestMethod = "POST"
                 connection.connectTimeout = 15000
@@ -276,7 +284,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val code = connection.responseCode
                 val stream = if (code in 200..299) connection.inputStream else connection.errorStream
                 val result = stream.bufferedReader().use { it.readText() }
-                runOnUiThread { say(if (code in 200..299) "پاسخ هوش مصنوعی: $result" else "خطای سرور ($code). دوباره تلاش کن.") }
+                runOnUiThread {
+                    val answer = if (code in 200..299) {
+                        try {
+                            val json = org.json.JSONObject(result)
+                            json.optString("response").ifBlank { json.optString("answer").ifBlank { json.optString("text").ifBlank { json.optString("message").ifBlank { result } } } }
+                        } catch (_: Exception) { result }
+                    } else "خطای سرور ($code). دوباره تلاش کن."
+                    say(answer)
+                    if (wakeMode) handler.postDelayed({ if (wakeMode) listen() }, 2500)
+                }
             } catch (e: Exception) {
                 runOnUiThread { say("ارتباط با هوش مصنوعی برقرار نشد. اینترنت را بررسی کن.") }
             } finally {
@@ -358,13 +375,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onPause() {
-        wakeMode = false
         recognizer?.cancel()
         super.onPause()
     }
 
     override fun onDestroy() {
         wakeMode = false
+        awaitingWakeCommand = false
         handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         tts?.shutdown()
