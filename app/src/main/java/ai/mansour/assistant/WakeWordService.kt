@@ -1,62 +1,78 @@
 package ai.mansour.assistant
 
 import android.app.*
-import android.content.Context
 import android.content.Intent
-import android.os.Bundle
-import android.os.Handler
-import android.os.IBinder
-import android.os.Looper
+import android.os.*
 import android.speech.*
 import android.util.Log
-import java.util.Locale
 
 class WakeWordService : Service() {
     private var recognizer: SpeechRecognizer? = null
     private val handler = Handler(Looper.getMainLooper())
     private var active = false
+    private var listening = false
+    private var restartQueued = false
     private val channelId = "mansour_assistant"
+    private val restartTask = Runnable {
+        restartQueued = false
+        if (active) startRecognition()
+    }
 
     override fun onCreate() {
         super.onCreate()
         createChannel()
         startForeground(41, buildServiceNotification())
         active = true
-        beginListening()
+        scheduleRestart(900)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "STOP") {
+            active = false
             stopSelf()
             return START_NOT_STICKY
         }
+        if (active && !listening) scheduleRestart(300)
         return START_STICKY
     }
 
-    private fun beginListening() {
-        if (!active) return
+    private fun scheduleRestart(delay: Long) {
+        if (!active || restartQueued) return
+        restartQueued = true
+        handler.postDelayed(restartTask, delay)
+    }
+
+    private fun startRecognition() {
+        if (!active || listening) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             showCommandNotification("تشخیص گفتار روی این گوشی در دسترس نیست.")
             stopSelf()
             return
         }
         try {
+            recognizer?.cancel()
             recognizer?.destroy()
             recognizer = SpeechRecognizer.createSpeechRecognizer(this)
             recognizer?.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onReadyForSpeech(params: Bundle?) { listening = true }
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-                override fun onError(error: Int) { scheduleNext(1200) }
+                override fun onEndOfSpeech() { listening = false }
+                override fun onError(error: Int) {
+                    listening = false
+                    Log.w("MansourWake", "Recognition error: $error")
+                    scheduleRestart(if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) 1800 else 1000)
+                }
                 override fun onResults(results: Bundle?) {
+                    listening = false
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                         ?.firstOrNull().orEmpty()
-                    val normalized = spoken.replace("‌", " ").trim()
-                    val index = normalized.indexOf("هی منصور", ignoreCase = true)
-                    if (index >= 0) {
-                        val command = normalized.substring(index + "هی منصور".length).trim()
+                    val normalized = spoken.replace('ي', 'ی').replace('ك', 'ک')
+                        .replace("‌", " ").trim()
+                    val match = Regex("(?:هی|های|ای)\\s*منصور", RegexOption.IGNORE_CASE).find(normalized)
+                    if (match != null) {
+                        val command = normalized.substring(match.range.last + 1).trim()
                         if (command.isNotEmpty()) {
                             val open = Intent(this@WakeWordService, MainActivity::class.java).apply {
                                 putExtra("voice_command", command)
@@ -68,34 +84,30 @@ class WakeWordService : Service() {
                                 .setSmallIcon(R.drawable.ic_mansour)
                                 .setContentTitle("منصور آماده است")
                                 .setContentText("فرمان دریافت شد: $command")
-                                .setContentIntent(pending)
-                                .setAutoCancel(true).build()
+                                .setContentIntent(pending).setAutoCancel(true).build()
                             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(42, notification)
                         } else {
-                            showCommandNotification("بله، گوش می‌کنم. برای اجرای فرمان روی اعلان بزن.")
+                            showCommandNotification("بله، گوش می‌کنم. فرمانت را بگو.")
                         }
                     }
-                    scheduleNext(500)
+                    scheduleRestart(700)
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, "fa-IR")
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "fa-IR")
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
             }
-            recognizer?.startListening(intent)
+            recognizer?.startListening(speechIntent)
         } catch (e: Exception) {
+            listening = false
             Log.e("MansourWake", "Speech start failed", e)
-            scheduleNext(1800)
+            scheduleRestart(1600)
         }
-    }
-
-    private fun scheduleNext(delay: Long) {
-        if (active) handler.postDelayed({ beginListening() }, delay)
     }
 
     private fun createChannel() {
@@ -112,24 +124,23 @@ class WakeWordService : Service() {
         return Notification.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_mansour)
             .setContentTitle("منصور در حال گوش‌دادن است")
-            .setContentText("برای توقف، اعلان را باز کن و سرویس را متوقف کن.")
+            .setContentText("برای توقف، از دکمه توقف استفاده کن.")
             .addAction(Notification.Action.Builder(null, "توقف", stop).build())
             .setOngoing(true).build()
     }
 
     private fun showCommandNotification(message: String) {
-        val n = Notification.Builder(this, channelId)
+        val notification = Notification.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_mansour)
-            .setContentTitle("منصور AI")
-            .setContentText(message).setAutoCancel(true).build()
-        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(44, n)
+            .setContentTitle("منصور AI").setContentText(message).setAutoCancel(true).build()
+        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(44, notification)
     }
 
     override fun onDestroy() {
         active = false
+        listening = false
         handler.removeCallbacksAndMessages(null)
-        recognizer?.cancel()
-        recognizer?.destroy()
+        try { recognizer?.cancel(); recognizer?.destroy() } catch (_: Exception) {}
         recognizer = null
         super.onDestroy()
     }
