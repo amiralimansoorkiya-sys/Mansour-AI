@@ -85,13 +85,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             }
         })
         root.addView(Button(this).apply {
-            text = "فعال‌سازی «هی منصور» در پس‌زمینه"
-            setOnClickListener {
-                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    startBackgroundAfterPermission = true
-                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), micRequest)
-                } else startWakeService()
-            }
+            text = "آماده‌سازی دوبار ضربه در پس‌زمینه"
+            setOnClickListener { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         })
         root.addView(Button(this).apply {
             text = "توقف دستیار پس‌زمینه"
