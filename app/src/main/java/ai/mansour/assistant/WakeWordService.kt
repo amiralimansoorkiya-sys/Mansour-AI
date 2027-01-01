@@ -68,34 +68,15 @@ class WakeWordService : Service() {
                 override fun onResults(results: Bundle?) {
                     listening = false
                     val spoken = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull().orEmpty()
-                    val normalized = spoken.replace('ي', 'ی').replace('ك', 'ک')
-                        .replace("‌", " ").trim()
-                    val match = Regex("(?:هی|های|ای)\\s*منصور", RegexOption.IGNORE_CASE).find(normalized)
-                    val command = when {
-                        match != null -> normalized.substring(match.range.last + 1).trim()
-                        awaitingCommand -> normalized
-                        else -> ""
-                    }
-                    if (match != null && command.isEmpty()) {
-                        awaitingCommand = true
-                        showCommandNotification("بله، گوش می‌کنم. فرمانت را بگو.")
-                    } else if (command.isNotEmpty()) {
-                        awaitingCommand = false
+                        ?.firstOrNull().orEmpty().trim()
+                    if (spoken.isNotEmpty()) {
                         val open = Intent(this@WakeWordService, MainActivity::class.java).apply {
-                            putExtra("voice_command", command)
+                            putExtra("voice_command", spoken)
                             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         }
-                        val pending = PendingIntent.getActivity(this@WakeWordService, 42, open,
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                        val notification = Notification.Builder(this@WakeWordService, channelId)
-                            .setSmallIcon(R.drawable.ic_mansour)
-                            .setContentTitle("منصور آماده است")
-                            .setContentText("فرمان دریافت شد: $command")
-                            .setContentIntent(pending).setAutoCancel(true).build()
-                        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(42, notification)
+                        startActivity(open)
                     }
-                    scheduleRestart(700)
+                    scheduleRestart(900)
                 }
                 override fun onPartialResults(partialResults: Bundle?) {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -129,7 +110,7 @@ class WakeWordService : Service() {
         return Notification.Builder(this, channelId)
             .setSmallIcon(R.drawable.ic_mansour)
             .setContentTitle("منصور در حال گوش‌دادن است")
-            .setContentText("برای توقف، از دکمه توقف استفاده کن.")
+            .setContentText("برای خاموش‌کردن، دوبار روی صفحه ضربه بزن یا توقف را بزن.")
             .addAction(Notification.Action.Builder(null, "توقف", stop).build())
             .setOngoing(true).build()
     }
