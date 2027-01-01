@@ -2,6 +2,11 @@ package ai.mansour.assistant
 
 import android.Manifest
 import android.app.*
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.content.ContentValues
+import android.provider.MediaStore
 import android.content.*
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -23,6 +28,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var runButton: Button
     private val worker = "https://mansour-ai.toolino-ai.workers.dev/v1/interpret"
     private val micRequest = 100
+    private var wakeMode = false
+    private var selectedBitmap: Bitmap? = null
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,7 +61,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         root.addView(input)
         root.addView(Button(this).apply {
             text = "🎙 صحبت کن"
-            setOnClickListener { listen() }
+            setOnClickListener { wakeMode = false; listen() }
+        })
+        root.addView(Button(this).apply {
+            text = "فعال‌سازی هی منصور (تا وقتی برنامه باز است)"
+            setOnClickListener {
+                wakeMode = !wakeMode
+                if (wakeMode) {
+                    say("حالت هی منصور فعال شد. برنامه را باز نگه دار و بگو هی منصور.")
+                    handler.postDelayed({ if (wakeMode) listen() }, 900)
+                } else {
+                    recognizer?.cancel()
+                    say("شنود فرمان متوقف شد.")
+                }
+            }
         })
         runButton = Button(this).apply {
             text = "اجرای فرمان"
@@ -61,8 +82,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         }
         root.addView(runButton)
         root.addView(Button(this).apply {
-            text = "باز کردن گالری"
+            text = "انتخاب عکس برای ویرایش"
             setOnClickListener { openGallery() }
+        })
+        root.addView(Button(this).apply {
+            text = "چرخاندن عکس"
+            setOnClickListener { editPhoto(true) }
+        })
+        root.addView(Button(this).apply {
+            text = "سیاه‌وسفید کردن عکس"
+            setOnClickListener { editPhoto(false) }
+        })
+        root.addView(Button(this).apply {
+            text = "ذخیره عکس ویرایش‌شده"
+            setOnClickListener { savePhoto() }
         })
         root.addView(Button(this).apply {
             text = "راهنمای فرمان‌ها"
@@ -109,10 +142,28 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             override fun onReadyForSpeech(p: Bundle?) { status.text = "گوش می‌کنم؛ صحبت کن..." }
             override fun onResults(r: Bundle?) {
                 val spoken = r?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                input.setText(spoken)
-                handle(spoken)
+                if (wakeMode) {
+                    val index = spoken.lowercase(Locale.ROOT).indexOf("هی منصور")
+                    if (index >= 0) {
+                        val command = spoken.substring(index + "هی منصور".length).trim()
+                        if (command.isNotEmpty()) {
+                            wakeMode = false
+                            input.setText(command)
+                            handle(command)
+                        } else {
+                            say("بله، گوش می‌کنم.")
+                            handler.postDelayed({ if (wakeMode) listen() }, 700)
+                        }
+                    } else handler.postDelayed({ if (wakeMode) listen() }, 500)
+                } else {
+                    input.setText(spoken)
+                    handle(spoken)
+                }
             }
-            override fun onError(e: Int) { say("تشخیص صدا انجام نشد. اینترنت و مجوز میکروفون را بررسی کن و دوباره بزن.") }
+            override fun onError(e: Int) {
+                if (wakeMode) handler.postDelayed({ if (wakeMode) listen() }, 1200)
+                else say("تشخیص صدا انجام نشد. دوباره تلاش کن.")
+            }
             override fun onBeginningOfSpeech() {}
             override fun onBufferReceived(b: ByteArray?) {}
             override fun onEndOfSpeech() {}
@@ -194,6 +245,54 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         launch(Intent(Intent.ACTION_GET_CONTENT).apply { type = "image/*" })
     }
 
+    @Deprecated("Legacy activity result")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode == RESULT_OK && data?.data != null) {
+            try {
+                contentResolver.openInputStream(data.data!!).use { selectedBitmap = BitmapFactory.decodeStream(it) }
+                say("عکس انتخاب شد. حالا می‌توانی آن را بچرخانی یا سیاه‌وسفید کنی.")
+            } catch (_: Exception) { say("خواندن عکس ممکن نشد.") }
+        }
+    }
+
+    private fun editPhoto(rotate: Boolean) {
+        val source = selectedBitmap
+        if (source == null) { say("اول یک عکس از گالری انتخاب کن."); return }
+        selectedBitmap = if (rotate) {
+            val matrix = Matrix().apply { postRotate(90f) }
+            Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
+        } else {
+            val output = Bitmap.createBitmap(source.width, source.height, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(output)
+            val paint = android.graphics.Paint()
+            val matrix = android.graphics.ColorMatrix().apply { setSaturation(0f) }
+            paint.colorFilter = android.graphics.ColorMatrixColorFilter(matrix)
+            canvas.drawBitmap(source, 0f, 0f, paint)
+            output
+        }
+        say(if (rotate) "عکس ۹۰ درجه چرخانده شد." else "عکس سیاه‌وسفید شد.")
+    }
+
+    private fun savePhoto() {
+        val bitmap = selectedBitmap
+        if (bitmap == null) { say("هنوز عکسی برای ذخیره انتخاب نکرده‌ای."); return }
+        thread {
+            try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "Mansour_Edit_" + System.currentTimeMillis() + ".jpg")
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    if (Build.VERSION.SDK_INT >= 29) put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/MansourAI")
+                }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: throw IllegalStateException()
+                contentResolver.openOutputStream(uri).use { out ->
+                    if (out == null || !bitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)) throw IllegalStateException()
+                }
+                runOnUiThread { say("عکس ویرایش‌شده در پوشه تصاویر منصور ذخیره شد.") }
+            } catch (_: Exception) { runOnUiThread { say("ذخیره عکس انجام نشد.") } }
+        }
+    }
+
     private fun openUrl(url: String) = launch(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
 
     private fun openPackage(packageName: String) {
@@ -213,7 +312,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         say("یادآوری ثبت شد و یک دقیقه دیگر نمایش داده می‌شود.")
     }
 
+    override fun onPause() {
+        wakeMode = false
+        recognizer?.cancel()
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        wakeMode = false
+        handler.removeCallbacksAndMessages(null)
         recognizer?.destroy()
         tts?.shutdown()
         super.onDestroy()
