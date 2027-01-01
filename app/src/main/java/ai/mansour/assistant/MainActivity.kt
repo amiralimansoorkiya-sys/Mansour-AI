@@ -29,6 +29,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val worker = "https://mansour-ai.toolino-ai.workers.dev/v1/interpret"
     private val micRequest = 100
     private var wakeMode = false
+    private var startBackgroundAfterPermission = false
     private var selectedBitmap: Bitmap? = null
     private val handler = Handler(Looper.getMainLooper())
 
@@ -40,6 +41,12 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(24, 30, 24, 24)
         }
+        root.setBackgroundColor(0xff07152f.toInt())
+        root.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_mansour)
+            contentDescription = "نشان منصور AI"
+            layoutParams = LinearLayout.LayoutParams(128, 128)
+        })
         root.addView(TextView(this).apply {
             text = "منصور AI"
             textSize = 30f
@@ -75,6 +82,19 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     say("شنود فرمان متوقف شد.")
                 }
             }
+        })
+        root.addView(Button(this).apply {
+            text = "فعال‌سازی «هی منصور» در پس‌زمینه"
+            setOnClickListener {
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    startBackgroundAfterPermission = true
+                    requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), micRequest)
+                } else startWakeService()
+            }
+        })
+        root.addView(Button(this).apply {
+            text = "توقف دستیار پس‌زمینه"
+            setOnClickListener { stopService(Intent(this@MainActivity, WakeWordService::class.java)); say("دستیار پس‌زمینه متوقف شد.") }
         })
         runButton = Button(this).apply {
             text = "اجرای فرمان"
@@ -125,6 +145,20 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun say(message: String) {
         status.text = message
         tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "mansour")
+    }
+
+    private fun startWakeService() {
+        try {
+            val serviceIntent = Intent(this, WakeWordService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) startForegroundService(serviceIntent) else startService(serviceIntent)
+            say("منصور در پس‌زمینه فعال شد. اعلان دائمی را روشن نگه دار و بگو هی منصور.")
+        } catch (_: Exception) { say("شروع دستیار پس‌زمینه ممکن نشد. مجوز میکروفون و اعلان‌ها را بررسی کن.") }
+    }
+
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent?.getStringExtra("voice_command")?.let { command -> input.setText(command); handle(command) }
     }
 
     private fun listen() {
@@ -184,8 +218,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, results: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, results)
         if (requestCode == micRequest && results.isNotEmpty() && results[0] == PackageManager.PERMISSION_GRANTED) {
-            listen()
-        } else if (requestCode == micRequest) say("برای فرمان صوتی باید اجازه میکروفون را بدهی.")
+            if (startBackgroundAfterPermission) { startBackgroundAfterPermission = false; startWakeService() } else listen()
+        } else if (requestCode == micRequest) { startBackgroundAfterPermission = false; say("برای فرمان صوتی باید اجازه میکروفون را بدهی.") }
     }
 
     private fun handle(raw: String) {
