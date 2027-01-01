@@ -131,6 +131,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         })
         val scroll = ScrollView(this).apply { addView(root) }
         setContentView(scroll)
+        handleWakeIntent(intent)
     }
 
     override fun onInit(code: Int) {
@@ -158,7 +159,16 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onNewIntent(intent: Intent?) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent?.getStringExtra("voice_command")?.let { command -> input.setText(command); handle(command) }
+        handleWakeIntent(intent)
+    }
+
+    private fun handleWakeIntent(intent: Intent?) {
+        val command = intent?.getStringExtra("voice_command")?.trim().orEmpty()
+        if (command.isNotEmpty()) {
+            input.setText(command)
+            handler.post { handle(command) }
+            intent?.removeExtra("voice_command")
+        }
     }
 
     private fun listen() {
