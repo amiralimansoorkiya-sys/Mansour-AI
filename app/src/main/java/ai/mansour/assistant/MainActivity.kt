@@ -138,6 +138,48 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         } else requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), micRequest)
     }
 
+    private var lastTapAt = 0L
+    private var firstTapX = 0f
+    private var firstTapY = 0f
+    private var tapDownAt = 0L
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        when (event.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                tapDownAt = android.os.SystemClock.uptimeMillis()
+                if (lastTapAt == 0L) {
+                    firstTapX = event.x
+                    firstTapY = event.y
+                }
+            }
+            android.view.MotionEvent.ACTION_UP -> {
+                val now = android.os.SystemClock.uptimeMillis()
+                val quickTap = now - tapDownAt < 250
+                val nearFirstTap = kotlin.math.abs(event.x - firstTapX) < 90f &&
+                    kotlin.math.abs(event.y - firstTapY) < 90f
+                if (quickTap && lastTapAt > 0L && now - lastTapAt < 450 && nearFirstTap) {
+                    lastTapAt = 0L
+                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        startWakeService()
+                    } else {
+                        startBackgroundAfterPermission = true
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), micRequest)
+                    }
+                    return true
+                }
+                lastTapAt = if (quickTap) now else 0L
+                if (lastTapAt != 0L) {
+                    firstTapX = event.x
+                    firstTapY = event.y
+                }
+            }
+            android.view.MotionEvent.ACTION_CANCEL -> {
+                tapDownAt = 0L
+            }
+        }
+        return super.dispatchTouchEvent(event)
+    }
+
     override fun onInit(code: Int) {
         if (code == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("fa", "IR"))
