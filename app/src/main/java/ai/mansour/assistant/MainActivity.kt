@@ -28,7 +28,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var runButton: Button
     private val worker = "https://mansour-ai.toolino-ai.workers.dev/v1/interpret"
     private val micRequest = 100
-    private var wakeMode = true
+    private var wakeMode = false
     private var awaitingWakeCommand = false
     private var startBackgroundAfterPermission = false
     private var selectedBitmap: Bitmap? = null
