@@ -12,6 +12,7 @@ class WakeWordService : Service() {
     private var active = false
     private var listening = false
     private var restartQueued = false
+    private var awaitingCommand = false
     private val channelId = "mansour_assistant"
     private val restartTask = Runnable {
         restartQueued = false
@@ -71,24 +72,28 @@ class WakeWordService : Service() {
                     val normalized = spoken.replace('ي', 'ی').replace('ك', 'ک')
                         .replace("‌", " ").trim()
                     val match = Regex("(?:هی|های|ای)\\s*منصور", RegexOption.IGNORE_CASE).find(normalized)
-                    if (match != null) {
-                        val command = normalized.substring(match.range.last + 1).trim()
-                        if (command.isNotEmpty()) {
-                            val open = Intent(this@WakeWordService, MainActivity::class.java).apply {
-                                putExtra("voice_command", command)
-                                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                            }
-                            val pending = PendingIntent.getActivity(this@WakeWordService, 42, open,
-                                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-                            val notification = Notification.Builder(this@WakeWordService, channelId)
-                                .setSmallIcon(R.drawable.ic_mansour)
-                                .setContentTitle("منصور آماده است")
-                                .setContentText("فرمان دریافت شد: $command")
-                                .setContentIntent(pending).setAutoCancel(true).build()
-                            (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(42, notification)
-                        } else {
-                            showCommandNotification("بله، گوش می‌کنم. فرمانت را بگو.")
+                    val command = when {
+                        match != null -> normalized.substring(match.range.last + 1).trim()
+                        awaitingCommand -> normalized
+                        else -> ""
+                    }
+                    if (match != null && command.isEmpty()) {
+                        awaitingCommand = true
+                        showCommandNotification("بله، گوش می‌کنم. فرمانت را بگو.")
+                    } else if (command.isNotEmpty()) {
+                        awaitingCommand = false
+                        val open = Intent(this@WakeWordService, MainActivity::class.java).apply {
+                            putExtra("voice_command", command)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                         }
+                        val pending = PendingIntent.getActivity(this@WakeWordService, 42, open,
+                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                        val notification = Notification.Builder(this@WakeWordService, channelId)
+                            .setSmallIcon(R.drawable.ic_mansour)
+                            .setContentTitle("منصور آماده است")
+                            .setContentText("فرمان دریافت شد: $command")
+                            .setContentIntent(pending).setAutoCancel(true).build()
+                        (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(42, notification)
                     }
                     scheduleRestart(700)
                 }
